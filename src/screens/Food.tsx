@@ -1,6 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useRef, useState } from 'react';
-import { estimateFood, foodIdeas, getApiKey, shrinkPhoto, type Estimate, type Idea } from '../ai';
+import { aiReady, estimateFood, foodIdeas, PROXY_URL, shrinkPhoto, type Estimate, type Idea } from '../ai';
 import { Card, Chips, Sheet } from '../components';
 import { addFoods, db, getProfile, setProfile, setTargets } from '../db';
 import { ACTIVITY, calcTargets, cleanMacros, fits, g, searchFoods, type Food, type Usual } from '../food';
@@ -86,7 +86,7 @@ export function FoodLogger({ date, usual, prefs }: { date: string; usual: Usual[
   const [manual, setManual] = useState<NewFood | null>(null);
   const photo = useRef<HTMLInputElement>(null);
   const undo = useUndo();
-  const ai = !!getApiKey();
+  const ai = aiReady();
   const matches = searchFoods(q, usual);
   const quick = usual.slice(0, 8);
 
@@ -220,7 +220,7 @@ export function FoodLogger({ date, usual, prefs }: { date: string; usual: Usual[
               <button onClick={submit}>
                 <span className="lib-name">
                   <span>+ Add “{q.trim()}” manually</span>
-                  <span className="muted">Add a Claude API key in Settings to log by description or photo</span>
+                  <span className="muted">{PROXY_URL ? 'Add your friend code' : 'Add a Claude API key'} in Settings to log by description or photo</span>
                 </span>
               </button>
             )}
@@ -370,7 +370,7 @@ export function RoomFor(props: { date: string; targets: Targets; eaten: Macros; 
   const undo = useUndo();
   const f = fits(targets, eaten, usual);
   const { left } = f;
-  const ai = !!getApiKey();
+  const ai = aiReady();
 
   const add = async (food: Food | Usual | Idea, source: NewFood['source']) => {
     // One serving: that's what was checked against what's left.

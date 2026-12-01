@@ -1,0 +1,18 @@
+{
+  "name": "gymo-ai-proxy",
+  "private": true,
+  "type": "module",
+  "description": "Cloudflare Worker that lets friends use Gymo's AI food logging without their own Claude API key.",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "logs": "wrangler tail",
+    "typecheck": "tsc -p tsconfig.json",
+    "code:add": "node scripts/codes.mjs add",
+    "code:list": "node scripts/codes.mjs list",
+    "code:revoke": "node scripts/codes.mjs revoke"
+  },
+  "devDependencies": {
+    "wrangler": "4.170.0"
+  }
+}

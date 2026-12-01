@@ -28,6 +28,8 @@ jobs:
       - run: npm run build
         env:
           BASE: /${{ github.event.repository.name }}/
+          # Gymo AI proxy (proxy/) for friend codes; unset = own API keys only.
+          VITE_AI_PROXY_URL: ${{ vars.AI_PROXY_URL }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

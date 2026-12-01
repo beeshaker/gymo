@@ -360,3 +360,5 @@ a { color: var(--blue); }
 .bar-fill.over { background: var(--amber); }
 .setup { display: flex; flex-direction: column; gap: 8px; }
 .calc-out { font-size: 1.05rem; color: var(--accent); margin: 0; }
+.own-key summary { cursor: pointer; padding: 4px 0; }
+.own-key[open] summary { margin-bottom: 8px; }

@@ -1,0 +1,19 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "gymo-ai",
+	"main": "src/worker.ts",
+	"compatibility_date": "2026-11-01",
+	"observability": {
+		"enabled": true
+	},
+	"vars": {
+		"ALLOWED_ORIGINS": "https://beeshaker.github.io,http://localhost:5173,http://localhost:4173",
+		"DAILY_LIMIT": "40"
+	},
+	"kv_namespaces": [
+		{
+			"binding": "GYMO",
+			"id": "c74d3242f9f540ba84f191b12d02aafc"
+		}
+	]
+}

@@ -1,6 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useRef, useState } from 'react';
-import { getApiKey, setApiKey, testKey } from '../ai';
+import { checkCode, getApiKey, getFriendCode, PROXY_URL, setApiKey, setFriendCode, testKey } from '../ai';
 import { Card, Chips, Sheet } from '../components';
 import { PHASES } from '../diet';
 import {
@@ -163,6 +163,89 @@ function TargetsForm({ targets }: { targets: Targets | null }) {
 }
 
 function AISettings({ prefs }: { prefs: string }) {
+  return (
+    <Card>
+      <h2>AI food logging</h2>
+      <p className="muted">Describe a meal or snap a photo (or a nutrition label) and Claude estimates calories and macros.</p>
+      {PROXY_URL ? (
+        <>
+          <FriendCode />
+          <details className="own-key">
+            <summary className="muted">Or use your own Claude API key</summary>
+            <OwnKey />
+          </details>
+        </>
+      ) : (
+        <OwnKey />
+      )}
+      <label>
+        About your diet <span className="muted">— helps it guess recipes and portions</span>
+        <textarea key={prefs} defaultValue={prefs} rows={2} placeholder="e.g. Vegetarian, Indian home cooking, no peanuts" onBlur={(e) => setFoodPrefs(e.target.value)} />
+      </label>
+    </Card>
+  );
+}
+
+function FriendCode() {
+  const [code, setCode] = useState(getFriendCode);
+  const [saved, setSaved] = useState(getFriendCode);
+  const [status, setStatus] = useState('');
+  const [busy, setBusy] = useState(false);
+  const same = !!saved && code.trim().toLowerCase() === saved;
+
+  const check = async () => {
+    setBusy(true);
+    setStatus('Checking…');
+    try {
+      const s = await checkCode(code);
+      setFriendCode(code);
+      setSaved(getFriendCode());
+      setCode(getFriendCode());
+      setStatus(`Code works (${s.name}) — ${Math.max(0, s.limit - s.used)} of ${s.limit} AI estimates left today.`);
+    } catch (e) {
+      setStatus((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <label>
+        Friend code <span className="muted">— from whoever shared Gymo with you</span>
+        <input
+          value={code}
+          onChange={(e) => setCode(e.target.value)}
+          placeholder="e.g. raj-k3f9x2m7qp"
+          autoComplete="off"
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
+          enterKeyHint="done"
+        />
+      </label>
+      <div className="row">
+        <button className="btn primary grow" onClick={check} disabled={busy || !code.trim()}>{same ? 'Check code' : 'Save code'}</button>
+        {saved && (
+          <button
+            className="btn ghost danger"
+            onClick={() => {
+              setFriendCode('');
+              setCode('');
+              setSaved('');
+              setStatus('Code removed from this phone.');
+            }}
+          >
+            Remove
+          </button>
+        )}
+      </div>
+      {status && <p className="muted small">{status}</p>}
+    </>
+  );
+}
+
+function OwnKey() {
   const [key, setKey] = useState(getApiKey);
   const [saved, setSaved] = useState(() => !!getApiKey());
   const [status, setStatus] = useState('');
@@ -185,11 +268,9 @@ function AISettings({ prefs }: { prefs: string }) {
   };
 
   return (
-    <Card>
-      <h2>AI food logging</h2>
+    <div className="stack">
       <p className="muted">
-        Describe a meal or snap a photo (or a nutrition label) and Claude estimates calories and macros. It needs your own Claude API key from{' '}
-        <a href="https://platform.claude.com/" target="_blank" rel="noreferrer">platform.claude.com</a> (API keys) — usually a cent or two per estimate. The key stays on this phone and isn’t included in backups.
+        Get a key at <a href="https://platform.claude.com/" target="_blank" rel="noreferrer">platform.claude.com</a> (API keys) — usually a cent or two per estimate. It stays on this phone and isn’t included in backups{PROXY_URL ? ', and it’s used instead of a friend code' : ''}.
       </p>
       <label>
         Claude API key
@@ -222,11 +303,7 @@ function AISettings({ prefs }: { prefs: string }) {
         )}
       </div>
       {status && <p className="muted small">{status}</p>}
-      <label>
-        About your diet <span className="muted">— helps it guess recipes and portions</span>
-        <textarea key={prefs} defaultValue={prefs} rows={2} placeholder="e.g. Vegetarian, Indian home cooking, no peanuts" onBlur={(e) => setFoodPrefs(e.target.value)} />
-      </label>
-    </Card>
+    </div>
   );
 }
 

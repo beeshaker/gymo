@@ -1,5 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useRef, useState } from 'react';
+import { claimInvite } from './ai';
 import { activeSession, todayISO } from './db';
 import { isIOS, isStandalone } from './ios';
 import Diet from './screens/Diet';
@@ -28,6 +29,15 @@ export default function App() {
     checked.current = true;
     if (session && session.date === todayISO()) setRunning(true);
   }, [session]);
+
+  // Invite links (…/gymo/#ai=<code>) switch on AI food logging.
+  useEffect(() => {
+    const code = claimInvite();
+    if (code) {
+      setTab('diet');
+      alert(`AI food logging is on — describe a meal or snap a photo on the Diet tab.\n\nYour friend code is ${code}. If you add Gymo to your Home Screen, type it again there in Settings → AI food logging.`);
+    }
+  }, []);
 
   // Full-screen views start at the top, like a new page would.
   useEffect(() => {
