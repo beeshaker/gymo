@@ -91,12 +91,27 @@ function ensureTicking() {
 /** Call from a user gesture so audio is allowed to play later. */
 export function unlockAudio() {
   try {
-    audio ??= new AudioContext();
+    if (!audio) {
+      audio = new AudioContext();
+      // iPhone only opens audio output once something has played inside a tap.
+      const src = audio.createBufferSource();
+      src.buffer = audio.createBuffer(1, 1, 22050);
+      src.connect(audio.destination);
+      src.start(0);
+    }
     void audio.resume();
   } catch {
     /* no Web Audio */
   }
 }
+
+// iPhone suspends (or "interrupts") Web Audio when the app goes to the
+// background or a call comes in; the next tap wakes it so the rest beep plays.
+const wakeAudio = () => {
+  if (audio && audio.state !== 'running') void audio.resume();
+};
+document.addEventListener('touchend', wakeAudio, { passive: true });
+document.addEventListener('click', wakeAudio);
 
 export function startRest(seconds: number, label: string) {
   unlockAudio();
@@ -167,8 +182,9 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
-export async function requestNotifications() {
-  if ('Notification' in window && Notification.permission === 'default') {
-    await Notification.requestPermission();
-  }
+/** Ask once; returns the resulting permission, or 'unsupported' (e.g. iPhone Safari tab). */
+export async function requestNotifications(): Promise<NotificationPermission | 'unsupported'> {
+  if (!('Notification' in window)) return 'unsupported';
+  if (Notification.permission === 'default') await Notification.requestPermission();
+  return Notification.permission;
 }

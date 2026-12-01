@@ -3,12 +3,12 @@ import { useEffect, useState } from 'react';
 import { Card, DecisionTag } from '../components';
 import { db, getStartDate, history, todayISO, weekOf } from '../db';
 import { decide } from '../progression';
-import { TRAINING_DAYS, type Checkin, type Exercise, type ExerciseLog } from '../types';
+import { DAYS, type Checkin, type Exercise, type ExerciseLog } from '../types';
 
 export default function History() {
   const exercises = useLiveQuery(async () => {
     const all = await db.exercises.toArray();
-    return all.sort((a, b) => TRAINING_DAYS.indexOf(a.day) - TRAINING_DAYS.indexOf(b.day) || a.order - b.order);
+    return all.sort((a, b) => DAYS.indexOf(a.day) - DAYS.indexOf(b.day) || a.order - b.order);
   });
   const [exId, setExId] = useState<number>();
   const ex = exercises?.find((e) => e.id === exId) ?? exercises?.[0];

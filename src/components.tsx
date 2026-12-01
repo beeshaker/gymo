@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import type { Decision } from './progression';
 import { addRest, skipRest, useRest } from './timer';
 
@@ -51,6 +51,45 @@ export function Chips<T extends string | number>(props: {
 
 export function DecisionTag({ d }: { d: Decision }) {
   return <span className={`tag tag-${d.kind}`}>{d.label}</span>;
+}
+
+/** Bottom sheet. Sits above the iPhone keyboard and stops the page behind from scrolling. */
+export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  useEffect(() => {
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, []);
+  return (
+    <div className="sheet-backdrop" onClick={onClose}>
+      <div className="sheet" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={title}>
+        <div className="row">
+          <h2>{title}</h2>
+          <button className="x" onClick={onClose} aria-label="Close">×</button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/** Progress toward a daily target. */
+export function Bar({ label, value, target, unit, over = false }: { label: string; value: number; target: number; unit: string; over?: boolean }) {
+  const pct = Math.min(1, target ? value / target : 0);
+  const shown = unit === 'L' ? value.toFixed(2).replace(/0$/, '') : Math.round(value).toLocaleString();
+  return (
+    <div className="bar">
+      <div className="bar-top">
+        <span>{label}</span>
+        <span className="muted">{shown} / {target.toLocaleString()} {unit}</span>
+      </div>
+      <div className="bar-track">
+        <div className={`bar-fill ${pct >= 1 ? (over && value > target * 1.05 ? 'over' : 'full') : ''}`} style={{ transform: `scaleX(${pct})` }} />
+      </div>
+    </div>
+  );
 }
 
 export function Card({ children, className = '' }: { children: ReactNode; className?: string }) {

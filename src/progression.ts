@@ -62,7 +62,7 @@ export function decide(rx: Rx, history: Entry[]): Decision {
     return {
       kind: 'stop',
       label: 'Stop / review',
-      detail: 'Toe got worse last time. Check with your clinician before repeating this exercise.',
+      detail: 'Your injury check said it got worse last time. Check with your clinician before repeating this exercise.',
       load: last.load,
       reps: workReps(rx, last),
     };

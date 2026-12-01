@@ -1,8 +1,10 @@
 import Dexie, { type EntityTable } from 'dexie';
 import { CARDIO, CARDIO_DAYS, PULL_UP, PULL_UP_FIELDS, SEED, SUN_BAYESIAN, SUN_KICKBACK, SUN_LEGS, SUN_REPLACED, THU_HAMMER, THU_PUSHDOWN, WED_BACK, WED_DROPPED, WED_LEGS } from './seed';
-import type { Checkin, Day, DietDay, DietPhase, Exercise, ExerciseLog, Meta, Session, SessionItem, Slot } from './types';
-import { DAYS } from './types';
+import type { Checkin, Day, DietDay, DietPhase, Exercise, ExerciseLog, FoodEntry, Meta, Profile, Session, SessionItem, Slot, Targets } from './types';
+import { DAYS, LEGACY_DAYS } from './types';
 import { DEFAULT_WEEK, type WeekPlan } from './shopping';
+import { PHASES, phaseTargets } from './diet';
+import type { Defaults, Template } from './library';
 
 class GymoDB extends Dexie {
   exercises!: EntityTable<Exercise, 'id'>;
@@ -11,6 +13,7 @@ class GymoDB extends Dexie {
   checkins!: EntityTable<Checkin, 'week'>;
   meta!: EntityTable<Meta, 'key'>;
   diet!: EntityTable<DietDay, 'date'>;
+  foods!: EntityTable<FoodEntry, 'id'>;
 
   constructor() {
     super('gymo');
@@ -160,11 +163,27 @@ class GymoDB extends Dexie {
           else await table.add({ day, ...CARDIO, order: end, active: true });
         }
       });
-    this.on('populate', (tx) => {
-      tx.table('exercises').bulkAdd(SEED);
-    });
+    // v9: food diary. Custom routines and targets arrived with it, and new
+    // installs now start with an empty plan; installs that already exist keep
+    // everything they had (days, meal plan, toe check) via these settings.
+    this.version(9)
+      .stores({ foods: '++id, date' })
+      .upgrade(async (tx) => {
+        const meta = tx.table<Meta, string>('meta');
+        for (const [key, value] of Object.entries(LEGACY_META)) {
+          if (!(await meta.get(key))) await meta.put({ key, value });
+        }
+      });
   }
 }
+
+/** Settings that reproduce the original single-user app. */
+export const LEGACY_META: Record<string, unknown> = {
+  trainingDays: LEGACY_DAYS,
+  mealPlan: true,
+  injury: 'Toe',
+  foodPrefs: 'Vegetarian (eggs, dairy, whey and soya are fine), Indian home cooking',
+};
 
 export const db = new GymoDB();
 
@@ -316,6 +335,122 @@ export async function setWater(date: string, water: number) {
 
 export async function getDietPhase(): Promise<DietPhase> {
   return ((await db.meta.get('dietPhase'))?.value as DietPhase | undefined) ?? 'arms';
+}
+
+const getMeta = async <T>(key: string, fallback: T): Promise<T> => ((await db.meta.get(key))?.value as T | undefined) ?? fallback;
+const setMeta = (key: string, value: unknown) => db.meta.put({ key, value });
+
+/** The built-in vegetarian meal plan (recipes, week plan, shopping list). */
+export const getMealPlan = () => getMeta('mealPlan', false);
+export const setMealPlan = (on: boolean) => setMeta('mealPlan', on);
+
+/** Injury to ask about after each exercise (e.g. "Toe"); null = don't ask. */
+export const getInjury = () => getMeta<string | null>('injury', null);
+export const setInjury = (name: string) => setMeta('injury', name.trim() || null);
+
+/** Free text the AI uses when estimating and suggesting food. */
+export const getFoodPrefs = () => getMeta('foodPrefs', '');
+export const setFoodPrefs = (text: string) => setMeta('foodPrefs', text.trim());
+
+export const getProfile = () => getMeta<Profile | null>('profile', null);
+export const setProfile = (p: Profile) => setMeta('profile', p);
+
+/** Custom targets if set, else the meal-plan phase, else none yet. */
+export async function getTargets(): Promise<Targets | null> {
+  const custom = await getMeta<Targets | null>('targets', null);
+  if (custom) return custom;
+  return (await getMealPlan()) ? phaseTargets(PHASES[await getDietPhase()]) : null;
+}
+export const hasCustomTargets = async () => !!(await db.meta.get('targets'));
+export const setTargets = (t: Targets | null) => (t ? setMeta('targets', t) : db.meta.delete('targets'));
+
+// Routine: which days you train and what they're called
+
+export async function getTrainingDays(): Promise<Day[]> {
+  const saved = await getMeta<Day[] | null>('trainingDays', null);
+  if (saved) return DAYS.filter((d) => saved.includes(d));
+  const used = new Set((await db.exercises.toArray()).filter((e) => e.active).map((e) => e.day));
+  return DAYS.filter((d) => used.has(d));
+}
+export const setTrainingDays = (days: Day[]) => setMeta('trainingDays', DAYS.filter((d) => days.includes(d)));
+
+export const getDayNames = () => getMeta<Partial<Record<Day, string>>>('dayNames', {});
+export async function setDayName(day: Day, name: string) {
+  const names = { ...(await getDayNames()) };
+  if (name.trim()) names[day] = name.trim();
+  else delete names[day];
+  await setMeta('dayNames', names);
+}
+
+/**
+ * Add a library exercise to the end of a day. A same-named exercise already on
+ * that day (e.g. hidden, with history) is switched back on instead.
+ */
+export async function addToDay(day: Day, item: Defaults): Promise<number> {
+  return db.transaction('rw', db.exercises, async () => {
+    const list = await db.exercises.where('day').equals(day).toArray();
+    const order = Math.max(-1, ...list.filter((e) => e.active).map((e) => e.order)) + 1;
+    const same = list.find((e) => e.name.trim().toLowerCase() === item.name.trim().toLowerCase());
+    if (same) {
+      if (!same.active) await db.exercises.update(same.id!, { active: true, superset: false, order });
+      return same.id!;
+    }
+    // Copy only the prescription: `item` may be another day's exercise (with its own id).
+    const { name, sets, minReps, maxReps, restSec, unit, increment, note } = item;
+    return db.exercises.add({ name, sets, minReps, maxReps, restSec, unit, increment, note, day, order, active: true, superset: false }) as Promise<number>;
+  });
+}
+
+/**
+ * Replace the plan with a template. Current exercises with history are hidden,
+ * the rest deleted. A template exercise matching one of those by day and name
+ * reuses it, so its progression history carries on.
+ */
+export async function applyTemplate(t: Template) {
+  await db.transaction('rw', [db.exercises, db.logs, db.meta], async () => {
+    const logged = new Set((await db.logs.toArray()).map((l) => l.exerciseId));
+    const key = (e: Pick<Exercise, 'day' | 'name'>) => `${e.day}|${e.name.trim().toLowerCase()}`;
+    const reuse = new Map<string, Exercise>();
+    for (const ex of await db.exercises.toArray()) {
+      if (logged.has(ex.id!)) {
+        const k = key(ex);
+        if (!reuse.has(k) || ex.active) reuse.set(k, ex);
+        await db.exercises.update(ex.id!, { active: false, superset: false });
+      } else {
+        await db.exercises.delete(ex.id!);
+      }
+    }
+    for (const e of t.exercises) {
+      const old = reuse.get(key(e));
+      reuse.delete(key(e));
+      if (old) await db.exercises.update(old.id!, { ...e, active: true });
+      else await db.exercises.add({ ...e, active: true });
+    }
+    if (t.exercises.length) await setTrainingDays(Object.keys(t.days) as Day[]);
+    await setMeta('dayNames', t.days);
+  });
+}
+
+// Food diary
+
+export async function foodsOn(date: string): Promise<FoodEntry[]> {
+  return (await db.foods.where('date').equals(date).toArray()).sort((a, b) => a.at - b.at);
+}
+
+/** Diary entries from the last `days` days, for quick-add and suggestions. */
+export function recentFoods(days = 90): Promise<FoodEntry[]> {
+  const from = new Date();
+  from.setDate(from.getDate() - days);
+  return db.foods.where('date').aboveOrEqual(from.toLocaleDateString('en-CA')).toArray();
+}
+
+export async function addFoods(date: string, items: Omit<FoodEntry, 'id' | 'date' | 'at'>[]): Promise<number[]> {
+  // Past days get a midday timestamp so "usual at this time" isn't skewed.
+  const at = date === todayISO() ? Date.now() : new Date(date + 'T12:00').getTime();
+  return db.foods.bulkAdd(
+    items.map((f, i) => ({ ...f, date, at: at + i })),
+    { allKeys: true },
+  ) as Promise<number[]>;
 }
 
 // Weekly diet plan (drives the shopping list)

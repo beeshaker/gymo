@@ -1,10 +1,12 @@
-import { db, getStartDate, openSessionIds, weekOf } from './db';
+import { db, getStartDate, LEGACY_META, openSessionIds, weekOf } from './db';
+import { saveFile } from './ios';
 import { decide } from './progression';
-import type { Checkin, DietDay, Exercise, ExerciseLog, Meta, Session } from './types';
+import type { Checkin, DietDay, Exercise, ExerciseLog, FoodEntry, Meta, Session } from './types';
 
 interface Backup {
   app: 'gymo';
-  version: 1;
+  /** 1 = before custom routines and the food diary. */
+  version: 1 | 2;
   exportedAt: string;
   exercises: Exercise[];
   sessions: Session[];
@@ -12,19 +14,15 @@ interface Backup {
   checkins: Checkin[];
   meta: Meta[];
   diet?: DietDay[];
+  foods?: FoodEntry[];
 }
 
-export function download(name: string, text: string, type: string) {
-  const url = URL.createObjectURL(new Blob([text], { type }));
-  const a = Object.assign(document.createElement('a'), { href: url, download: name });
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
+export const download = saveFile;
 
 export async function exportJSON(): Promise<string> {
   const backup: Backup = {
     app: 'gymo',
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
     exercises: await db.exercises.toArray(),
     sessions: await db.sessions.toArray(),
@@ -32,6 +30,7 @@ export async function exportJSON(): Promise<string> {
     checkins: await db.checkins.toArray(),
     meta: await db.meta.toArray(),
     diet: await db.diet.toArray(),
+    foods: await db.foods.toArray(),
   };
   return JSON.stringify(backup, null, 2);
 }
@@ -41,14 +40,19 @@ export async function importJSON(text: string) {
   if (b.app !== 'gymo' || !Array.isArray(b.exercises) || !Array.isArray(b.logs)) {
     throw new Error('Not a Gymo backup file');
   }
-  await db.transaction('rw', [db.exercises, db.sessions, db.logs, db.checkins, db.meta, db.diet], async () => {
-    await Promise.all([db.exercises.clear(), db.sessions.clear(), db.logs.clear(), db.checkins.clear(), db.meta.clear(), db.diet.clear()]);
+  await db.transaction('rw', [db.exercises, db.sessions, db.logs, db.checkins, db.meta, db.diet, db.foods], async () => {
+    await Promise.all([db.exercises.clear(), db.sessions.clear(), db.logs.clear(), db.checkins.clear(), db.meta.clear(), db.diet.clear(), db.foods.clear()]);
     await db.exercises.bulkAdd(b.exercises);
     await db.sessions.bulkAdd(b.sessions ?? []);
     await db.logs.bulkAdd(b.logs);
     await db.checkins.bulkAdd(b.checkins ?? []);
     await db.meta.bulkAdd(b.meta ?? []);
     await db.diet.bulkAdd(b.diet ?? []);
+    await db.foods.bulkAdd(b.foods ?? []);
+    // Old backups come from the single-user app: keep its days, meal plan and toe check.
+    if (b.version === 1) {
+      for (const [key, value] of Object.entries(LEGACY_META)) if (!(await db.meta.get(key))) await db.meta.put({ key, value });
+    }
   });
 }
 

@@ -1,7 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useMemo, useState } from 'react';
-import { Chips, DecisionTag, RestPanel, Stepper } from '../components';
-import { createExercise, dayExercises, db, finishSession, history, planFor, saveLog, savePlanOrder } from '../db';
+import { Chips, DecisionTag, RestPanel, Sheet, Stepper } from '../components';
+import { createExercise, dayExercises, db, finishSession, getInjury, history, planFor, saveLog, savePlanOrder } from '../db';
 import { decide, type Decision } from '../progression';
 import { keepAwake, skipRest, startRest } from '../timer';
 import type { Exercise, ExerciseLog, Session, SessionItem, Toe } from '../types';
@@ -14,6 +14,7 @@ const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, 
 export default function Runner({ session, onExit }: { session: Session; onExit: () => void }) {
   const all = useLiveQuery(() => db.exercises.toArray(), []);
   const logs = useLiveQuery(() => db.logs.where('sessionId').equals(session.id!).toArray(), [session.id]);
+  const injury = useLiveQuery(getInjury);
   const [idx, setIdx] = useState<number | null>(null);
   const [sheet, setSheet] = useState<Sheet>(null);
 
@@ -45,7 +46,7 @@ export default function Runner({ session, onExit }: { session: Session; onExit: 
     setIdx(open === -1 ? Math.max(0, items.length - 1) : open);
   });
 
-  if (!all || !logs || !session.plan || idx === null) return null;
+  if (!all || !logs || !session.plan || idx === null || injury === undefined) return null;
 
   const i = Math.max(0, Math.min(idx, items.length - 1));
   const item = items[i] as Item | undefined;
@@ -154,6 +155,7 @@ export default function Runner({ session, onExit }: { session: Session; onExit: 
             key={item.exerciseId}
             ex={item.ex}
             session={session}
+            injury={injury}
             log={logs.find((l) => l.exerciseId === item.exerciseId)}
             sets={item.sets}
             first={i === 0}
@@ -220,6 +222,8 @@ export default function Runner({ session, onExit }: { session: Session; onExit: 
 interface ViewProps {
   ex: Exercise;
   session: Session;
+  /** Injury to ask about after the last set (e.g. "Toe"), or null to skip. */
+  injury: string | null;
   log?: ExerciseLog;
   sets: number;
   first: boolean;
@@ -238,7 +242,7 @@ function ExerciseView(props: ViewProps) {
 }
 
 function SetLogger(props: ViewProps & { decision: Decision; last?: ExerciseLog }) {
-  const { ex, session, log, sets, first, supersetWith, next, onLogged, onEdit, onNext, onPrev, decision, last } = props;
+  const { ex, session, injury, log, sets, first, supersetWith, next, onLogged, onEdit, onNext, onPrev, decision, last } = props;
   const done = log?.reps ?? [];
   const [load, setLoad] = useState(log?.load ?? decision.load ?? 0);
   const [reps, setReps] = useState(decision.reps[done.length] ?? decision.reps.at(-1) ?? ex.minReps);
@@ -351,8 +355,8 @@ function SetLogger(props: ViewProps & { decision: Decision; last?: ExerciseLog }
               void persist({ rir: v });
             }}
           />
-          <div className="q">Toe response</div>
-          <Chips
+          {injury && <div className="q">{injury} response</div>}
+          {injury && <Chips
             options={[
               { value: 'none' as Toe, label: 'No change' },
               { value: 'worse' as Toe, label: 'Worse' },
@@ -362,9 +366,9 @@ function SetLogger(props: ViewProps & { decision: Decision; last?: ExerciseLog }
               setToe(v);
               void persist({ toe: v });
             }}
-          />
+          />}
           {rir === 0 && !cardio && <p className="hint warn">0 RIR = failure. Next time stop 1–2 reps earlier.</p>}
-          {toe === 'worse' && <p className="hint warn">Stop this exercise and review with your clinician.</p>}
+          {injury && toe === 'worse' && <p className="hint warn">Stop this exercise and review with your clinician.</p>}
         </div>
       )}
 
@@ -376,20 +380,6 @@ function SetLogger(props: ViewProps & { decision: Decision; last?: ExerciseLog }
         </button>
       </div>
     </>
-  );
-}
-
-function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
-  return (
-    <div className="sheet-backdrop" onClick={onClose}>
-      <div className="sheet" onClick={(e) => e.stopPropagation()} role="dialog" aria-label={title}>
-        <div className="row">
-          <h2>{title}</h2>
-          <button className="x" onClick={onClose} aria-label="Close">×</button>
-        </div>
-        {children}
-      </div>
-    </div>
   );
 }
 

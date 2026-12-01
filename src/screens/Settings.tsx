@@ -1,66 +1,38 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useRef, useState } from 'react';
-import { Card, Chips } from '../components';
+import { getApiKey, setApiKey, testKey } from '../ai';
+import { Card, Chips, Sheet } from '../components';
 import { PHASES } from '../diet';
-import { db, getDietPhase, getStartDate, moveToDay, renumber } from '../db';
+import {
+  db, getDietPhase, getFoodPrefs, getInjury, getMealPlan, getStartDate, getTargets, hasCustomTargets, setFoodPrefs, setInjury, setMealPlan, setTargets,
+} from '../db';
 import { download, exportCSV, exportJSON, importJSON } from '../export';
-import { SEED } from '../seed';
+import { cleanMacros } from '../food';
+import { isIOS, isStandalone } from '../ios';
 import { requestNotifications } from '../timer';
-import { TRAINING_DAYS, type Day, type DietPhase, type Exercise, type Unit } from '../types';
+import type { DietPhase, Targets } from '../types';
+import { TargetCalculator } from './Food';
 
-export default function Settings() {
+export default function Settings({ onRoutine }: { onRoutine: () => void }) {
   const start = useLiveQuery(getStartDate);
   const phase = useLiveQuery(getDietPhase, [], 'arms');
-  const [day, setDay] = useState<Day>('Tue');
-  const exercises = useLiveQuery(
-    async () => (await db.exercises.where('day').equals(day).toArray()).sort((a, b) => a.order - b.order),
-    [day],
-  );
+  const mealPlan = useLiveQuery(getMealPlan);
+  const injury = useLiveQuery(getInjury);
+  const targets = useLiveQuery(getTargets);
+  const custom = useLiveQuery(hasCustomTargets);
+  const prefs = useLiveQuery(getFoodPrefs);
+  const weight = useLiveQuery(async () => (await db.checkins.orderBy('week').reverse().toArray()).find((c) => c.avgWeight)?.avgWeight);
+  const [calc, setCalc] = useState(false);
   const file = useRef<HTMLInputElement>(null);
   const stamp = new Date().toLocaleDateString('en-CA');
 
-  const move = async (ex: Exercise, dir: -1 | 1) => {
-    const list = exercises!;
-    let j = list.indexOf(ex) + dir;
-    // Step over hidden exercises so every tap changes the visible plan.
-    while (ex.active && list[j] && !list[j].active) j += dir;
-    if (j < 0 || j >= list.length) return;
-    const next = list.filter((e) => e !== ex);
-    next.splice(j, 0, ex);
-    await renumber(next);
-  };
+  if (mealPlan === undefined || injury === undefined || targets === undefined || prefs === undefined) return null;
 
-  const changeDay = async (ex: Exercise, to: Day) => {
-    const clash = await db.exercises.where('day').equals(to).filter((e) => e.name === ex.name).count();
-    if (clash && !confirm(`${to} already has ${ex.name}. Move this one there too? (Their logs stay separate.)`)) return;
-    await moveToDay(ex.id!, to);
-    setDay(to);
-  };
-
-  const add = async () => {
-    const order = Math.max(-1, ...(exercises ?? []).map((e) => e.order)) + 1;
-    await db.exercises.add({ day, order, name: 'New exercise', sets: 2, minReps: 10, maxReps: 15, restSec: 75, unit: 'kg', increment: 2.5, note: '', active: true, superset: false });
-  };
-
-  const remove = async (ex: Exercise) => {
-    const used = await db.logs.where('exerciseId').equals(ex.id!).count();
-    if (used) {
-      if (confirm(`${ex.name} has ${used} logged sessions. Hide it instead of deleting?`)) await db.exercises.update(ex.id!, { active: false });
-    } else if (confirm(`Delete ${ex.name}?`)) {
-      await db.exercises.delete(ex.id!);
-    }
-  };
-
-  const resetPlan = async () => {
-    if (!confirm('Replace all exercises with the original 8-week plan? Exercises with logs are kept but hidden.')) return;
-    await db.transaction('rw', db.exercises, db.logs, async () => {
-      for (const ex of await db.exercises.toArray()) {
-        const used = await db.logs.where('exerciseId').equals(ex.id!).count();
-        if (used) await db.exercises.update(ex.id!, { active: false });
-        else await db.exercises.delete(ex.id!);
-      }
-      await db.exercises.bulkAdd(SEED);
-    });
+  const notify = async () => {
+    const p = await requestNotifications();
+    if (p !== 'unsupported') alert(`Notifications: ${p}`);
+    else if (isIOS && !isStandalone) alert('On iPhone, notifications work once Gymo is on your Home Screen: tap Share, then “Add to Home Screen”, and open it from there.');
+    else alert('This browser can’t show notifications.');
   };
 
   const onImport = async (f?: File) => {
@@ -81,42 +53,63 @@ export default function Settings() {
         <h1>Settings</h1>
       </header>
 
+      {isIOS && !isStandalone && (
+        <Card className="install">
+          <h2>Install on your iPhone</h2>
+          <p className="muted">In Safari, tap <b>Share</b> <ShareGlyph /> then <b>Add to Home Screen</b>. As a Home Screen app Gymo opens full-screen, can send rest-timer notifications, and keeps your data — Safari can clear data for sites you haven’t opened in a week.</p>
+        </Card>
+      )}
+
       <Card>
-        <h2>Program</h2>
+        <h2>Workout</h2>
+        <button className="btn primary" onClick={onRoutine}>Edit routine — days &amp; exercises</button>
         <label>
           Start date (week 1)
           <input type="date" value={start ?? ''} onChange={(e) => db.meta.put({ key: 'startDate', value: e.target.value })} />
         </label>
-        <button className="btn ghost" onClick={() => requestNotifications().then(() => alert(`Notifications: ${Notification.permission}`))}>
-          Enable rest-over notifications
-        </button>
+        <label>
+          <span>Injury check <span className="muted">— asked after each exercise; blank = off</span></span>
+          <input key={injury ?? ''} defaultValue={injury ?? ''} placeholder="e.g. Knee, Lower back" enterKeyHint="done" onBlur={(e) => setInjury(e.target.value)} />
+        </label>
+        <button className="btn ghost" onClick={notify}>Enable rest-over notifications</button>
       </Card>
 
       <Card>
-        <h2>Diet phase</h2>
-        <Chips<DietPhase>
-          options={[{ value: 'arms', label: 'Arms (now)' }, { value: 'cut', label: 'Six-pack cut' }]}
-          value={phase}
-          onChange={(value) => db.meta.put({ key: 'dietPhase', value })}
-        />
-        <p className="muted">{PHASES[phase].kcal} kcal · {PHASES[phase].protein} g protein a day. Switch to the cut once the toe heals and you can add cardio.</p>
+        <h2>Daily targets</h2>
+        <TargetsForm key={JSON.stringify(targets)} targets={targets} />
+        <button className="btn ghost" onClick={() => setCalc(true)}>Work them out for me…</button>
+        {mealPlan && custom && (
+          <button className="btn ghost" onClick={() => setTargets(null)}>Use the meal-plan phase ({PHASES[phase].kcal} kcal) instead</button>
+        )}
       </Card>
 
       <Card>
-        <h2>Exercises</h2>
-        <p className="muted">Keep the same machine and unit for 6–8 weeks. Increment = the smallest jump available.</p>
-        <div className="days">
-          {TRAINING_DAYS.map((d) => (
-            <button key={d} className={`day ${d === day ? 'on' : ''}`} onClick={() => setDay(d)}>{d}</button>
-          ))}
-        </div>
-        {exercises?.map((ex) => <ExerciseEditor key={ex.id} ex={ex} onMove={move} onDay={changeDay} onRemove={remove} />)}
-        <button className="btn ghost" onClick={add}>+ Add exercise to {day}</button>
+        <h2>Meal plan</h2>
+        <label className="toggle">
+          <input type="checkbox" checked={mealPlan} onChange={(e) => setMealPlan(e.target.checked)} />
+          <span>
+            Built-in vegetarian meal plan <span className="muted">— Indian home-style recipes, a week plan and shopping list</span>
+          </span>
+        </label>
+        {mealPlan && (
+          <>
+            <Chips<DietPhase>
+              options={[{ value: 'arms', label: 'Arms (now)' }, { value: 'cut', label: 'Six-pack cut' }]}
+              value={phase}
+              onChange={(value) => db.meta.put({ key: 'dietPhase', value })}
+            />
+            <p className="muted">
+              {PHASES[phase].kcal} kcal · {PHASES[phase].protein} g protein a day{custom ? ' (your own targets above take priority)' : ''}. Switch to the cut once the toe heals and you can add cardio.
+            </p>
+          </>
+        )}
       </Card>
+
+      <AISettings prefs={prefs} />
 
       <Card>
         <h2>Data</h2>
-        <p className="muted">Everything is stored only on this phone. Back up regularly.</p>
+        <p className="muted">Everything is stored only on this phone. Back up regularly{isIOS ? ' — on iPhone, choose “Save to Files”' : ''}.</p>
         <div className="stack">
           <button className="btn primary" onClick={async () => download(`gymo-backup-${stamp}.json`, await exportJSON(), 'application/json')}>
             Back up (JSON)
@@ -126,83 +119,122 @@ export default function Settings() {
           <button className="btn ghost" onClick={async () => download(`gymo-log-${stamp}.csv`, await exportCSV(), 'text/csv')}>
             Export log (CSV, spreadsheet layout)
           </button>
-          <button className="btn ghost danger" onClick={resetPlan}>Reset exercises to original plan</button>
         </div>
       </Card>
+
+      {calc && (
+        <Sheet title="Work out my targets" onClose={() => setCalc(false)}>
+          <TargetCalculator weight={weight} onDone={() => setCalc(false)} />
+        </Sheet>
+      )}
     </>
   );
 }
 
-function ExerciseEditor(props: {
-  ex: Exercise;
-  onMove: (e: Exercise, d: -1 | 1) => void;
-  onDay: (e: Exercise, day: Day) => void;
-  onRemove: (e: Exercise) => void;
-}) {
-  const { ex, onMove, onDay, onRemove } = props;
-  const upd = (patch: Partial<Exercise>) => db.exercises.update(ex.id!, patch);
-  const num = (k: 'sets' | 'minReps' | 'maxReps' | 'restSec' | 'increment', label: string) => (
+const str = (n?: number) => (n ? String(n) : '');
+
+function TargetsForm({ targets }: { targets: Targets | null }) {
+  const [v, setV] = useState({ kcal: str(targets?.kcal), protein: str(targets?.protein), carbs: str(targets?.carbs), fat: str(targets?.fat) });
+  const t = cleanMacros(Object.fromEntries(Object.entries(v).map(([k, x]) => [k, parseFloat(x.replace(',', '.'))])));
+  const fromMacros = Math.round(t.protein * 4 + t.carbs * 4 + t.fat * 9);
+  const changed = JSON.stringify(t) !== JSON.stringify(targets && cleanMacros(targets));
+  const field = (k: keyof typeof v, label: string) => (
     <label>
       {label}
-      <input
-        type="number"
-        inputMode="decimal"
-        defaultValue={ex[k]}
-        onBlur={(e) => {
-          const v = parseFloat(e.target.value);
-          if (Number.isFinite(v) && v > 0) void upd({ [k]: v });
-          else e.target.value = String(ex[k]);
-        }}
-      />
+      <input type="text" inputMode="decimal" value={v[k]} placeholder="—" onChange={(e) => setV({ ...v, [k]: e.target.value })} />
     </label>
   );
   return (
-    <details className={`editor ${ex.active ? '' : 'inactive'}`}>
-      <summary>
-        <span>{ex.name}{!ex.active && ' (hidden)'}</span>
-        <span className="muted">{ex.superset && '✱ '}{ex.sets}×{ex.minReps}–{ex.maxReps} {ex.unit}</span>
-      </summary>
-      <label>
-        Name
-        <input defaultValue={ex.name} onBlur={(e) => e.target.value.trim() && upd({ name: e.target.value.trim() })} />
-      </label>
-      <label>
-        <span>Day <span className="muted">— moves it (and its history) to the end of that day</span></span>
-        <select value={ex.day} onChange={(e) => onDay(ex, e.target.value as Day)}>
-          {TRAINING_DAYS.map((d) => (
-            <option key={d} value={d}>{d}</option>
-          ))}
-        </select>
-      </label>
-      <div className="grid3">
-        {num('sets', 'Sets')}
-        {num('minReps', 'Min reps')}
-        {num('maxReps', 'Max reps')}
-        {num('restSec', 'Rest (s)')}
-        {num('increment', 'Increment')}
-        <label>
-          Unit
-          <select value={ex.unit} onChange={(e) => upd({ unit: e.target.value as Unit })}>
-            <option value="kg">kg</option>
-            <option value="lb">lb</option>
-            <option value="level">level (cardio, reps = min)</option>
-          </select>
-        </label>
+    <>
+      <div className="grid2">
+        {field('kcal', 'Calories (kcal)')}
+        {field('protein', 'Protein (g)')}
+        {field('carbs', 'Carbs (g)')}
+        {field('fat', 'Fat (g)')}
       </div>
-      <label className="toggle">
-        <input type="checkbox" checked={ex.superset} onChange={(e) => upd({ superset: e.target.checked })} />
-        <span>Superset with the next exercise</span>
-      </label>
+      {t.kcal > 0 && fromMacros > 0 && Math.abs(fromMacros - t.kcal) > 100 && (
+        <p className="muted small warn">These macros add up to {fromMacros.toLocaleString()} kcal, not {t.kcal.toLocaleString()}.</p>
+      )}
+      {changed && (
+        <button className="btn primary" disabled={!t.kcal} onClick={() => setTargets(t)}>Save targets</button>
+      )}
+    </>
+  );
+}
+
+function AISettings({ prefs }: { prefs: string }) {
+  const [key, setKey] = useState(getApiKey);
+  const [saved, setSaved] = useState(() => !!getApiKey());
+  const [status, setStatus] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const save = async () => {
+    setApiKey(key);
+    setSaved(!!key.trim());
+    if (!key.trim()) return;
+    setBusy(true);
+    setStatus('Checking…');
+    try {
+      await testKey();
+      setStatus('Key works. Log food by typing or with the camera on the Diet tab.');
+    } catch (e) {
+      setStatus((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card>
+      <h2>AI food logging</h2>
+      <p className="muted">
+        Describe a meal or snap a photo (or a nutrition label) and Claude estimates calories and macros. It needs your own Claude API key from{' '}
+        <a href="https://platform.claude.com/" target="_blank" rel="noreferrer">platform.claude.com</a> (API keys) — usually a cent or two per estimate. The key stays on this phone and isn’t included in backups.
+      </p>
       <label>
-        Machine / notes
-        <input defaultValue={ex.note} onBlur={(e) => upd({ note: e.target.value })} />
+        Claude API key
+        <input
+          type="password"
+          name="claude-api-key"
+          value={key}
+          onChange={(e) => setKey(e.target.value)}
+          placeholder="sk-ant-…"
+          autoComplete="off"
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
+        />
       </label>
       <div className="row">
-        <button className="btn ghost" onClick={() => onMove(ex, -1)}>↑</button>
-        <button className="btn ghost" onClick={() => onMove(ex, 1)}>↓</button>
-        <button className="btn ghost" onClick={() => upd({ active: !ex.active })}>{ex.active ? 'Hide' : 'Show'}</button>
-        <button className="btn ghost danger" onClick={() => onRemove(ex)}>Delete</button>
+        <button className="btn primary grow" onClick={save} disabled={busy || (!key.trim() && !saved)}>{saved && key === getApiKey() ? 'Test key' : 'Save key'}</button>
+        {saved && (
+          <button
+            className="btn ghost danger"
+            onClick={() => {
+              setApiKey('');
+              setKey('');
+              setSaved(false);
+              setStatus('Key removed from this phone.');
+            }}
+          >
+            Remove
+          </button>
+        )}
       </div>
-    </details>
+      {status && <p className="muted small">{status}</p>}
+      <label>
+        About your diet <span className="muted">— helps it guess recipes and portions</span>
+        <textarea key={prefs} defaultValue={prefs} rows={2} placeholder="e.g. Vegetarian, Indian home cooking, no peanuts" onBlur={(e) => setFoodPrefs(e.target.value)} />
+      </label>
+    </Card>
+  );
+}
+
+/** The iOS share icon, so the instruction matches what's on screen. */
+export function ShareGlyph() {
+  return (
+    <svg className="glyph" viewBox="0 0 24 24" width="16" height="16" aria-label="Share icon">
+      <path fill="currentColor" d="M12 2 7.5 6.5l1.4 1.4L11 5.8V15h2V5.8l2.1 2.1 1.4-1.4L12 2Zm-7 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V10h-4v2h2v8H7v-8h2v-2H5Z" />
+    </svg>
   );
 }

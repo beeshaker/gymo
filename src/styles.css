@@ -277,3 +277,86 @@ p { margin: 6px 0; }
 .order-name { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-weight: 600; }
 .order-list .step { flex: none; width: 48px; height: 48px; font-size: 1.3rem; }
 .order-list .step:disabled { opacity: 0.3; }
+
+/* ---- iPhone ---- */
+html { -webkit-text-size-adjust: 100%; touch-action: manipulation; }
+/* Rapid taps on −/+ shouldn't zoom the page, and long-presses shouldn't select or pop a callout. */
+button, .btn, .chip, .day, .step, .quick-chip { touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+/* Text under 16px makes Safari zoom in when a field is focused. */
+input, select, textarea { font-size: 16px; }
+textarea { font: inherit; font-size: 16px; color: inherit; resize: vertical; }
+input[type='date'], input[type='search'] { -webkit-appearance: none; appearance: none; }
+input[type='date'] { display: block; text-align: left; }
+/* Home Screen app draws under the status bar: keep the clock on a solid strip. */
+body::before { content: ''; position: fixed; inset: 0 0 auto 0; height: env(safe-area-inset-top); background: var(--bg); z-index: 40; pointer-events: none; }
+.screen { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+.tabs { -webkit-backdrop-filter: blur(10px); }
+/* Sheets follow the visible area, so the keyboard never covers their fields. */
+.sheet-backdrop { bottom: auto; top: var(--vv-top, 0px); height: var(--vv-h, 100dvh); }
+.sheet { max-height: calc(var(--vv-h, 100dvh) * 0.9); overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+a { color: var(--blue); }
+
+.small { font-size: 0.82rem; }
+.accent { color: var(--accent); }
+.grow { flex: 1; }
+.link { background: none; border: 0; padding: 0; color: var(--blue); font-weight: 600; }
+.card textarea { width: 100%; background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; color: var(--text); }
+.card.flat { padding: 0; border: 0; background: none; }
+.glyph { vertical-align: -3px; color: var(--blue); }
+.install-hint { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; background: var(--surface); border: 1px solid var(--blue); border-radius: var(--radius); padding: 12px 14px; }
+.card.install { border-color: var(--blue); }
+
+/* Workout & routine */
+.head.row { align-items: flex-end; }
+.day-name { margin: 0; color: var(--muted); font-size: 0.95rem; }
+.card.empty .btn.big { margin-top: 4px; }
+.days.week .day { padding: 10px 0; min-width: 0; }
+.hidden-list summary { cursor: pointer; list-style: none; padding: 6px 0; }
+.hidden-list summary::-webkit-details-marker { display: none; }
+.lib-group { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 10px 0 2px; }
+.pick-list.lib button, .pick-list.foods button { flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; }
+.lib-name { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.lib-add { flex: none; width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--line); display: flex; align-items: center; justify-content: center; color: var(--accent); font-size: 1.3rem; font-weight: 600; }
+.lib-add.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-size: 1rem; }
+.tpl-days { color: var(--accent) !important; }
+
+/* Food diary */
+.food-input { display: flex; gap: 8px; }
+.food-input input { flex: 1; min-width: 0; }
+.btn.icon { flex: none; width: 48px; padding: 0; display: flex; align-items: center; justify-content: center; color: var(--blue); }
+.thinking { color: var(--blue); font-weight: 600; font-size: 0.92rem; animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { .thinking { animation: none; } }
+.review { border: 1px solid var(--accent); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; background: rgba(198, 242, 78, 0.05); }
+.review-photo { width: 100%; max-height: 180px; object-fit: cover; border-radius: 10px; }
+.review-row { display: flex; align-items: center; gap: 6px; border-top: 1px solid var(--line); padding-top: 8px; }
+.review-row:first-of-type { border-top: 0; padding-top: 0; }
+.review-main { flex: 1; min-width: 0; }
+.qty { display: flex; align-items: center; gap: 2px; flex: none; }
+.qty-btn { width: 36px; height: 36px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface-2); font-size: 1.2rem; padding: 0; }
+.qty-btn:disabled { opacity: 0.35; }
+.qty-v { min-width: 40px; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
+.quick { display: flex; flex-wrap: wrap; gap: 6px; }
+.quick-chip { display: flex; gap: 6px; align-items: baseline; max-width: 100%; min-height: 40px; padding: 8px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface-2); font-weight: 600; font-size: 0.9rem; }
+.quick-chip span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quick-chip:active { background: var(--line); }
+.undo { display: flex; justify-content: space-between; align-items: center; gap: 10px; background: var(--surface-2); border-radius: 10px; padding: 8px 12px; font-size: 0.9rem; }
+.food-list { list-style: none; margin: 0; padding: 0; }
+.food-list li { border-top: 1px solid var(--line); }
+.food-list button { width: 100%; display: flex; gap: 10px; align-items: center; text-align: left; background: none; border: 0; padding: 10px 0; }
+.food-kcal { flex: none; font-weight: 700; font-variant-numeric: tabular-nums; }
+.macros b { color: var(--text); font-weight: 700; }
+.card.room { border-color: #3a4a1c; }
+.fit-row { display: flex; gap: 10px; align-items: center; border-top: 1px solid var(--line); padding-top: 8px; }
+.lib-group + .fit-row { border-top: 0; padding-top: 0; }
+.fit-main { flex: 1; min-width: 0; }
+.btn.add { flex: none; min-height: 40px; padding: 6px 12px; color: var(--accent); border-color: var(--accent); }
+.date-nav { display: flex; align-items: center; justify-content: space-between; }
+.date-nav .btn { width: 44px; padding: 0; font-size: 1.4rem; }
+.date-label { background: none; border: 0; font-weight: 700; font-size: 1.05rem; }
+.date-label:disabled { opacity: 1; }
+.macro-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.macro-grid .bar-top { flex-direction: column; gap: 2px; font-size: 0.85rem; }
+.bar-fill.over { background: var(--amber); }
+.setup { display: flex; flex-direction: column; gap: 8px; }
+.calc-out { font-size: 1.05rem; color: var(--accent); margin: 0; }

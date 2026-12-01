@@ -4,7 +4,8 @@ export type Unit = 'kg' | 'lb' | 'level';
 export type Toe = 'none' | 'worse';
 
 export const DAYS: Day[] = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-export const TRAINING_DAYS: Day[] = ['Tue', 'Wed', 'Thu', 'Sat', 'Sun'];
+/** Training days of the original Gymo plan (installs from before custom routines). */
+export const LEGACY_DAYS: Day[] = ['Tue', 'Wed', 'Thu', 'Sat', 'Sun'];
 
 export interface Exercise {
   id?: number;
@@ -83,4 +84,37 @@ export interface DietDay {
 export interface Meta {
   key: string;
   value: unknown;
+}
+
+export interface Macros {
+  kcal: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+}
+
+/** Daily calorie and macro goals (grams for the macros). */
+export type Targets = Macros;
+
+/** One food in the diary. Macros are per serving; the entry counts qty × serving. */
+export interface FoodEntry extends Macros {
+  id?: number;
+  date: string; // YYYY-MM-DD, local
+  /** When it was logged (ms). */
+  at: number;
+  name: string;
+  /** One unit, e.g. "1 bar (32 g)" or "100 g". */
+  serving: string;
+  qty: number;
+  source: 'ai' | 'history' | 'catalog' | 'manual';
+}
+
+export interface Profile {
+  sex: 'male' | 'female';
+  age: number;
+  heightCm: number;
+  weightKg: number;
+  /** Activity multiplier on BMR. */
+  activity: number;
+  goal: 'lose' | 'maintain' | 'gain';
 }

@@ -1,12 +1,15 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useState } from 'react';
-import { Card } from '../components';
+import { useMemo, useState } from 'react';
+import { Bar, Card } from '../components';
 import { dinnerSuggestions, PHASES, recipe, RECIPES, SLOTS, TIPS, totals, type Phase, type Recipe } from '../diet';
 import {
-  clearShopTicks, dayOf, dietDay, getDietPhase, getShopTicks, getWeekPlan, resetWeekPlan, setMeal, setWater, setWeekMeal, todayISO, toggleShopTick,
+  clearShopTicks, dayOf, db, dietDay, foodsOn, getDietPhase, getFoodPrefs, getMealPlan, getShopTicks, getTargets, getWeekPlan, recentFoods, resetWeekPlan, setMeal, setWater,
+  setWeekMeal, todayISO, toggleShopTick,
 } from '../db';
+import { add, sum, usualFoods, ZERO } from '../food';
 import { CATS, PANTRY, recipeText, shareOnWhatsApp, shoppingList, shoppingText } from '../shopping';
-import { DAYS, type DietDay, type Slot } from '../types';
+import { DAYS, type DietDay, type Slot, type Targets } from '../types';
+import { FoodList, FoodLogger, RoomFor, TargetCalculator } from './Food';
 
 type View = 'today' | 'week' | 'shop';
 const VIEWS: Record<View, string> = { today: 'Today', week: 'Week plan', shop: 'Shopping' };
@@ -28,45 +31,118 @@ export default function Diet() {
     }
   };
   const phase = PHASES[useLiveQuery(getDietPhase, [], 'arms')];
+  const mealPlan = useLiveQuery(getMealPlan);
+  const targets = useLiveQuery(getTargets);
+  if (mealPlan === undefined || targets === undefined) return null;
+  const shown = mealPlan ? view : 'today';
 
   return (
     <>
       <header className="head">
-        <div className="kicker">{phase.label} · {phase.kcal} kcal · {phase.protein} g protein</div>
+        <div className="kicker">
+          {mealPlan && `${phase.label} · `}
+          {targets ? `${targets.kcal.toLocaleString()} kcal · ${targets.protein} g protein` : 'Food diary'}
+        </div>
         <h1>Diet</h1>
       </header>
-      <div className="days">
-        {(Object.keys(VIEWS) as View[]).map((v) => (
-          <button key={v} className={`day ${view === v ? 'on' : ''}`} onClick={() => pick(v)}>{VIEWS[v]}</button>
-        ))}
-      </div>
-      {view === 'today' && <Today phase={phase} />}
-      {view === 'week' && <Week phase={phase} />}
-      {view === 'shop' && <Shopping />}
+      {mealPlan && (
+        <div className="days">
+          {(Object.keys(VIEWS) as View[]).map((v) => (
+            <button key={v} className={`day ${shown === v ? 'on' : ''}`} onClick={() => pick(v)}>{VIEWS[v]}</button>
+          ))}
+        </div>
+      )}
+      {shown === 'today' && <Today phase={phase} mealPlan={mealPlan} targets={targets} />}
+      {shown === 'week' && <Week phase={phase} />}
+      {shown === 'shop' && <Shopping />}
     </>
   );
 }
 
-function Today({ phase }: { phase: Phase }) {
-  const date = todayISO();
+const shiftDate = (iso: string, days: number) => {
+  const d = new Date(iso + 'T12:00');
+  d.setDate(d.getDate() + days);
+  return d.toLocaleDateString('en-CA');
+};
+
+const andList = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
+
+function Today({ phase, mealPlan, targets }: { phase: Phase; mealPlan: boolean; targets: Targets | null }) {
+  const today = todayISO();
+  const [date, setDate] = useState(today);
+  const [calc, setCalc] = useState(false);
   const day = useLiveQuery(() => dietDay(date), [date]);
-  const planned = useLiveQuery(async () => (await getWeekPlan())[dayOf(date)], [date]);
-  const { kcal, protein } = totals(day);
-  const water = day?.water ?? 0;
-  const done = SLOTS.filter((s) => day?.meals[s.slot]).length;
+  const foods = useLiveQuery(() => foodsOn(date), [date]);
+  const recent = useLiveQuery(() => recentFoods(90), []);
+  const week = useLiveQuery(getWeekPlan);
+  const prefs = useLiveQuery(getFoodPrefs, [], '');
+  const weight = useLiveQuery(async () => (await db.checkins.orderBy('week').reverse().toArray()).find((c) => c.avgWeight)?.avgWeight);
+  const usual = useMemo(() => usualFoods(recent ?? []), [recent]);
+  if (!day || !foods || !recent || !week) return null;
+
+  const planned = week[dayOf(date)];
+  const logged = sum(foods);
+  const eaten = add(mealPlan ? totals(day) : ZERO, logged);
+  const water = day.water;
+  const waterGlasses = mealPlan ? phase.waterGlasses : 8;
+  const done = SLOTS.filter((s) => day.meals[s.slot]).length;
+  const kcalTarget = targets?.kcal ?? phase.kcal;
+
+  // Today, keep room for planned meals not ticked yet before suggesting extras.
+  let reserved = ZERO;
+  const reservedFor: string[] = [];
+  if (mealPlan && date === today) {
+    for (const { slot } of SLOTS) {
+      const r = !day.meals[slot] ? recipe(planned[slot]) : undefined;
+      if (r) {
+        reserved = add(reserved, r);
+        reservedFor.push(slot === 'snack' ? 'shake' : slot);
+      }
+    }
+  }
+
+  const label =
+    date === today ? 'Today' : date === shiftDate(today, -1) ? 'Yesterday' : new Date(date + 'T12:00').toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'short' });
 
   return (
     <>
       <Card>
-        <div className="muted">{new Date(date + 'T12:00').toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'short' })}</div>
-        <Bar label="Calories" value={kcal} target={phase.kcal} unit="kcal" />
-        <Bar label="Protein" value={protein} target={phase.protein} unit="g" />
-        <Bar label="Water" value={water * 0.25} target={phase.waterGlasses * 0.25} unit="L" />
-        <div className="muted">
-          {done}/{SLOTS.length} meals ticked
-          {done >= 4 && kcal < phase.kcal - 150 && <> · {phase.kcal - kcal} kcal short: add a fruit, a glass of milk or 1 more roti</>}
+        <div className="date-nav">
+          <button className="btn ghost" onClick={() => setDate(shiftDate(date, -1))} aria-label="Previous day">‹</button>
+          <button className="date-label" onClick={() => setDate(today)} disabled={date === today}>{label}</button>
+          <button className="btn ghost" onClick={() => setDate(shiftDate(date, 1))} disabled={date >= today} aria-label="Next day">›</button>
         </div>
+        {targets ? (
+          <>
+            <Bar label="Calories" value={eaten.kcal} target={targets.kcal} unit="kcal" over />
+            <div className="macro-grid">
+              <Bar label="Protein" value={eaten.protein} target={targets.protein} unit="g" />
+              <Bar label="Carbs" value={eaten.carbs} target={targets.carbs} unit="g" over />
+              <Bar label="Fat" value={eaten.fat} target={targets.fat} unit="g" over />
+            </div>
+          </>
+        ) : (
+          <div className="setup">
+            <strong>Set your daily targets</strong>
+            <p className="muted">Calories and macros, so the app can show what’s left and what still fits.</p>
+            {calc ? <TargetCalculator weight={weight} onDone={() => setCalc(false)} /> : <button className="btn primary" onClick={() => setCalc(true)}>Work out my targets</button>}
+            {!calc && <p className="muted small">Or type your own in Settings → Daily targets.</p>}
+          </div>
+        )}
+        <Bar label="Water" value={water * 0.25} target={waterGlasses * 0.25} unit="L" />
+        {mealPlan && (
+          <div className="muted">
+            {done}/{SLOTS.length} meals ticked
+            {done >= 4 && eaten.kcal < kcalTarget - 150 && <> · {Math.round(kcalTarget - eaten.kcal)} kcal short: add a fruit, a glass of milk or 1 more roti</>}
+          </div>
+        )}
       </Card>
+
+      <FoodLogger date={date} usual={usual} prefs={prefs} />
+      <FoodList entries={foods} />
+      {targets && date === today && (
+        <RoomFor date={date} targets={targets} eaten={add(eaten, reserved)} reservedFor={reservedFor.length ? andList(reservedFor) : undefined} usual={usual} prefs={prefs} />
+      )}
 
       <Card>
         <div className="row">
@@ -74,7 +150,7 @@ function Today({ phase }: { phase: Phase }) {
           <span className="muted">{water} × 250 ml</span>
         </div>
         <div className="glasses">
-          {Array.from({ length: Math.max(phase.waterGlasses, water) }, (_, i) => (
+          {Array.from({ length: Math.max(waterGlasses, water) }, (_, i) => (
             <button
               key={i}
               className={`glass ${i < water ? 'on' : ''}`}
@@ -89,45 +165,40 @@ function Today({ phase }: { phase: Phase }) {
         </div>
       </Card>
 
-      {SLOTS.map(({ slot, label, hint }) => (
-        <Card key={slot}>
-          <div className="row">
-            <h2>{label}</h2>
-            {day?.meals[slot] ? <span className="tag tag-increase">done</span> : hint && <span className="muted">{hint}</span>}
-          </div>
-          {slot === 'dinner' && day?.meals.breakfast && day.meals.lunch && !day.meals.dinner && (
-            <DinnerPicks day={day} phase={phase} onPick={(id) => setMeal(date, 'dinner', id)} />
-          )}
-          {RECIPES.filter((r) => r.slot === slot).map((r) => (
-            <Option key={r.id} r={r} planned={planned?.[slot] === r.id} checked={day?.meals[slot] === r.id} onToggle={(on) => setMeal(date, slot as Slot, on ? r.id : null)} />
-          ))}
+      {mealPlan &&
+        SLOTS.map(({ slot, label, hint }) => (
+          <Card key={slot}>
+            <div className="row">
+              <h2>{label}</h2>
+              {day.meals[slot] ? <span className="tag tag-increase">done</span> : hint && <span className="muted">{hint}</span>}
+            </div>
+            {slot === 'dinner' && day.meals.breakfast && day.meals.lunch && !day.meals.dinner && (
+              // Foods logged outside the plan come off what dinner has to cover.
+              <DinnerPicks
+                day={day}
+                phase={{ ...phase, kcal: kcalTarget - logged.kcal, protein: (targets?.protein ?? phase.protein) - logged.protein }}
+                onPick={(id) => setMeal(date, 'dinner', id)}
+              />
+            )}
+            {RECIPES.filter((r) => r.slot === slot).map((r) => (
+              <Option key={r.id} r={r} planned={planned?.[slot] === r.id} checked={day.meals[slot] === r.id} onToggle={(on) => setMeal(date, slot as Slot, on ? r.id : null)} />
+            ))}
+          </Card>
+        ))}
+
+      {mealPlan && (
+        <Card>
+          <h2>Tips</h2>
+          <ul className="tips">
+            {TIPS.map((t) => <li key={t}>{t}</li>)}
+          </ul>
+          <p className="muted">{phase.note}</p>
+          <p className="muted">
+            Targets: {kcalTarget} kcal · {targets?.protein ?? phase.protein} g protein · {(phase.waterGlasses * 0.25).toFixed(1)} L water. Change them in Settings.
+          </p>
         </Card>
-      ))}
-
-      <Card>
-        <h2>Tips</h2>
-        <ul className="tips">
-          {TIPS.map((t) => <li key={t}>{t}</li>)}
-        </ul>
-        <p className="muted">{phase.note}</p>
-        <p className="muted">
-          Targets: {phase.kcal} kcal · {phase.protein} g protein · {(phase.waterGlasses * 0.25).toFixed(1)} L water. Switch phase in Settings.
-        </p>
-      </Card>
+      )}
     </>
-  );
-}
-
-function Bar({ label, value, target, unit }: { label: string; value: number; target: number; unit: string }) {
-  const pct = Math.min(1, target ? value / target : 0);
-  return (
-    <div className="bar">
-      <div className="bar-top">
-        <span>{label}</span>
-        <span className="muted">{unit === 'L' ? value.toFixed(2).replace(/0$/, '') : value} / {target} {unit}</span>
-      </div>
-      <div className="bar-track"><div className={`bar-fill ${pct >= 1 ? 'full' : ''}`} style={{ transform: `scaleX(${pct})` }} /></div>
-    </div>
   );
 }
 
