@@ -7,8 +7,19 @@ import type { Macros } from './types';
 // the phone) and the proxy worker (friend codes, with the owner's key). Pure:
 // no DOM, no storage, so it runs in both places.
 
-export const MODEL = 'claude-opus-5-5';
-const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
+/**
+ * Haiku: food estimates are short structured answers, and at ~1/40th of
+ * Opus's price a friend logging all day costs the owner pennies a month.
+ */
+export const MODEL = 'claude-haiku-5-5';
+
+/**
+ * Retry declined requests on another model where the API offers it. Claude
+ * Haiku 5.5 has no server-side fallback (the parameter must be left off), so
+ * a refusal there just comes back as a friendly error.
+ */
+const fallback = (model: string) =>
+  model.startsWith('claude-haiku') ? {} : { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const };
 
 /** An error with a message fit to show as-is. */
 export class AIError extends Error {}
@@ -122,15 +133,14 @@ function result<T>(msg: { stop_reason: string | null; parsed_output: T | null })
 const context = (prefs: string) => (prefs ? `\n\nAbout this person's usual diet (use it for guessing recipes and portions): ${prefs}` : '');
 
 /** Foods and macros from a description and/or a photo. */
-export async function estimate(client: Anthropic, format: Format, input: EstimateInput): Promise<{ items: Estimate[]; note: string }> {
+export async function estimate(client: Anthropic, format: Format, input: EstimateInput, model = MODEL): Promise<{ items: Estimate[]; note: string }> {
   const content: Anthropic.Beta.BetaContentBlockParam[] = [];
   if (input.image) content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: input.image } });
   content.push({ type: 'text', text: input.text.trim() || 'Log the food in this photo.' });
   const msg = await client.beta.messages.parse({
-    model: MODEL,
+    model,
     max_tokens: 16000,
-    betas: [FALLBACK_BETA],
-    fallbacks: 'default',
+    ...fallback(model),
     // Photos need more judgement on portion size than typed descriptions.
     output_config: { effort: input.image ? 'medium' : 'low', format: format(ESTIMATE_SCHEMA) },
     system: ESTIMATE_SYSTEM + context(input.prefs),
@@ -144,17 +154,16 @@ export async function estimate(client: Anthropic, format: Format, input: Estimat
 }
 
 /** Ideas that fit what's left today, leaning on foods they already log. */
-export async function ideas(client: Anthropic, format: Format, input: IdeasInput): Promise<Idea[]> {
+export async function ideas(client: Anthropic, format: Format, input: IdeasInput, model = MODEL): Promise<Idea[]> {
   const { left, usual, time } = input;
   const text = [
     `It's ${time}. Left today: ${Math.round(left.kcal)} kcal, ${Math.round(left.protein)} g protein, ${Math.round(left.carbs)} g carbs, ${Math.round(left.fat)} g fat.`,
     usual.length ? `Foods they log often: ${usual.join(', ')}.` : '',
   ].join('\n');
   const msg = await client.beta.messages.parse({
-    model: MODEL,
+    model,
     max_tokens: 16000,
-    betas: [FALLBACK_BETA],
-    fallbacks: 'default',
+    ...fallback(model),
     output_config: { effort: 'low', format: format(IDEAS_SCHEMA) },
     system: IDEAS_SYSTEM + context(input.prefs),
     messages: [{ role: 'user', content: text }],

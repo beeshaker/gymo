@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { betaJSONSchemaOutputFormat } from '@anthropic-ai/sdk/helpers/beta/json-schema.mjs';
-import { AIError, estimate, ideas, type EstimateInput, type IdeasInput } from '../../src/ai-core';
+import { AIError, estimate, ideas, MODEL, type EstimateInput, type IdeasInput } from '../../src/ai-core';
 
 // Gymo AI proxy: lets friends use AI food logging without their own Claude
 // API key. It holds the owner's key and only runs the app's two food calls
@@ -21,6 +21,8 @@ export interface Env {
   ALLOWED_ORIGINS?: string;
   /** AI calls per friend code per day (UTC). */
   DAILY_LIMIT?: string;
+  /** Claude model override (e.g. to compare); defaults to the app's. */
+  MODEL?: string;
 }
 
 export interface Claude {
@@ -30,9 +32,10 @@ export interface Claude {
 
 const claude = (env: Env): Claude => {
   const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 1, timeout: 90_000 });
+  const model = env.MODEL || MODEL;
   return {
-    estimate: (input) => estimate(client, betaJSONSchemaOutputFormat, input),
-    ideas: async (input) => ({ ideas: await ideas(client, betaJSONSchemaOutputFormat, input) }),
+    estimate: (input) => estimate(client, betaJSONSchemaOutputFormat, input, model),
+    ideas: async (input) => ({ ideas: await ideas(client, betaJSONSchemaOutputFormat, input, model) }),
   };
 };
 

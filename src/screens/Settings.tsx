@@ -270,7 +270,7 @@ function OwnKey() {
   return (
     <div className="stack">
       <p className="muted">
-        Get a key at <a href="https://platform.claude.com/" target="_blank" rel="noreferrer">platform.claude.com</a> (API keys) — usually a cent or two per estimate. It stays on this phone and isn’t included in backups{PROXY_URL ? ', and it’s used instead of a friend code' : ''}.
+        Get a key at <a href="https://platform.claude.com/" target="_blank" rel="noreferrer">platform.claude.com</a> (API keys) — a fraction of a cent per estimate. It stays on this phone and isn’t included in backups{PROXY_URL ? ', and it’s used instead of a friend code' : ''}.
       </p>
       <label>
         Claude API key

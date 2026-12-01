@@ -9,6 +9,9 @@ fixed here — so a friend code can log food and nothing else.
 - **Daily cap**: 40 AI calls per code per day (`DAILY_LIMIT` in `wrangler.jsonc`).
 - **Browsers**: only the origins in `ALLOWED_ORIGINS` (the GitHub Pages app and localhost).
 - Shares `src/ai-core.ts` and the Anthropic SDK with the app, so run `npm install` at the repo root first.
+- **Model**: Claude Haiku 5.5 (`MODEL` in `src/ai-core.ts`) — about 3 s per estimate and a
+  fraction of a cent. To try another model on the live Worker:
+  `npx wrangler deploy --var MODEL:claude-opus-5-5`; a plain `npm run deploy` goes back.
 
 ## Set up (once) — already done
 
